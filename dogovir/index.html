@@ -639,9 +639,9 @@ async function makePdf(st){
   await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
   fitPages(root);
   const pages=[...root.querySelectorAll('.pg')];
-  const opts={pixelRatio:3,backgroundColor:'#ffffff',cacheBust:false,fontEmbedCSS:fontCSS(),width:794,height:1123,style:{margin:'0'}};
+  const opts={pixelRatio:2,backgroundColor:'#ffffff',cacheBust:false,fontEmbedCSS:fontCSS(),width:794,height:1123,style:{margin:'0'}};
   // перший виклик у Safari інколи віддає порожні зображення - розігрів
-  try{ const w=await htmlToImage.toCanvas(pages[0],opts); w.width=0; }catch(e){}
+  if(!window.__pdfWarm){ try{ const w=await htmlToImage.toCanvas(pages[0],Object.assign({},opts,{pixelRatio:0.25})); w.width=0; }catch(e){} window.__pdfWarm=true; }
   const jsPDF=window.jspdf.jsPDF;
   const pdf=new jsPDF({unit:'pt',format:'a4',orientation:'portrait',compress:true});
   const PW=pdf.internal.pageSize.getWidth(), PH=pdf.internal.pageSize.getHeight();
