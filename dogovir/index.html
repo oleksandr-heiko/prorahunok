@@ -150,6 +150,8 @@ input:focus,textarea:focus{outline:2px solid #161514;outline-offset:0}
  <details id="execBox">
   <summary class="sum">Виконавець <span id="execSum"></span></summary>
   <div style="margin-top:12px">
+   <label class="f"><span>Реквізити одним текстом</span><textarea id="reqIn" rows="3" style="min-height:72px" placeholder="Встав реквізити одним текстом (скорочення з клавіатури)" spellcheck="false" autocomplete="off"></textarea></label>
+   <div style="display:flex;gap:10px;align-items:center;margin:-4px 0 14px"><button class="btn small" id="btnReq" type="button">Розкласти</button><div class="hint" id="reqSt" style="margin:0"></div></div>
    <label class="f"><span>ФОП (повністю)</span><input type="text" data-e="name" placeholder="ФОП Прізвище Імʼя По батькові" autocomplete="off"></label>
    <label class="f"><span>Підпис під рискою</span><input type="text" data-e="short" placeholder="Прізвище І. Б." autocomplete="off"></label>
    <label class="f"><span>ІПН</span><input type="text" data-e="tax" inputmode="numeric" autocomplete="off"></label>
@@ -756,6 +758,15 @@ async function runTest(){
       state=testState(); renderAll();
       out('icsout',JSON.stringify(buildIcs(state)));
       document.title='ics-ready';
+    } else if(TEST==='req'){
+      const V={'1':'Отримувач ФОП Тестовий Тарас Тарасович IBAN UA573220010000026007233566001 ІПН/ЄДРПОУ 1234567890 Акціонерне товариство ТЕСТ БАНК МФО 322001 ЄДРПОУ Банку 12345678',
+        '2':'Отримувач\n  ФОП   Тестовий Тарас   Тарасович\nIBAN UA57 3220 0100 0002 6007 2335 66001\nІПН/ЄДРПОУ 1234567890\nАкціонерне товариство ТЕСТ БАНК\nМФО 322001\nЄДРПОУ Банку 12345678',
+        '3':'Отримувач: ФОП Тестовий Тарас Тарасович, IBAN: UA573220010000026007233566001, РНОКПП 1234567890, АТ ТЕСТ БАНК МФО 322001 ЄДРПОУ Банку 12345678',
+        '4':'Отримувач: ФОП Тестовий Тарас Тарасович IBAN UA573220010000026007233566002 ІПН 1234567890'};
+      const v=new URLSearchParams(location.search).get('v')||'1';
+      $('#reqIn').value=V[v]; $('#btnReq').click();
+      out('reqout',JSON.stringify({exec:state.exec,fields:[...document.querySelectorAll('[data-e]')].map(e=>e.dataset.e+'='+e.value),status:$('#reqSt').textContent,statusBar:$('#status').textContent}));
+      document.title='req-ready';
     } else if(TEST==='read'){
       const url=new URLSearchParams(location.search).get('pdf');
       const buf=await (await fetch(url)).arrayBuffer();
@@ -766,6 +777,46 @@ async function runTest(){
     }
   }catch(e){ document.title='test-error: '+(e&&e.message||e); out('readout','ERR '+(e&&e.stack||e)); }
 }
+
+
+/* ---------- реквізити Виконавця одним текстом ---------- */
+function ibanOk(s){ const r=(s.slice(4)+s.slice(0,4)).replace(/[A-Z]/g,c=>c.charCodeAt(0)-55); let m=0; for(const ch of r) m=(m*10+(+ch))%97; return m===1; }
+function parseReq(txt){
+  const s=String(txt||'').replace(/[ \s]+/g,' ').trim(), r={};
+  const STOP='(?=\\s*(?:IBAN|ІПН|РНОКПП|ЄДРПОУ|UA\\s*\\d)|$)';
+  let m=s.match(new RegExp('ФОП\\s+(.+?)'+STOP,'i'));
+  let nm='', fop=!!m;
+  if(m) nm=m[1]; else { m=s.match(new RegExp('Отримувач\\s*:?\\s*(.+?)'+STOP,'i')); if(m) nm=m[1]; }
+  nm=nm.replace(/^[\s:,.-]+|[\s:,.-]+$/g,'');
+  if(nm){
+    const person=nm.replace(/^ФОП\s+/i,'').trim();
+    if(person){
+      r.name=fop?'ФОП '+person:person;
+      const w=person.split(' ').filter(Boolean);
+      if(w.length>=2) r.short=w[0]+' '+w.slice(1,3).map(x=>x[0].toUpperCase()+'.').join(' ');
+    }
+  }
+  m=s.match(/UA\s*\d(?:\s*\d){26}/i);
+  if(m){ const raw='UA'+m[0].replace(/\D/g,''); r.iban=raw.replace(/(.{4})/g,'$1 ').trim(); r._ibanRaw=raw; }
+  m=s.match(/(?:ІПН|РНОКПП)(?:\s*\/\s*ЄДРПОУ)?\s*:?\s*(\d{10})(?!\d)/i)||s.match(/(?:^|\s)ЄДРПОУ\s*:?\s*(\d{10})(?!\d)/i);
+  if(m) r.tax=m[1];
+  return r;
+}
+function applyReq(auto){
+  const txt=$('#reqIn').value; if(!txt.trim()) return;
+  const r=parseReq(txt), got=[];
+  const L={name:'ПІБ',short:'підпис',iban:'IBAN',tax:'ІПН'};
+  for(const k of ['name','short','iban','tax']) if(r[k]){ state.exec[k]=r[k]; got.push(L[k]); const el=document.querySelector('[data-e='+k+']'); if(el) el.value=r[k]; }
+  if(!got.length){ $('#reqSt').textContent=auto?'':'Не розпізнано'; if(!auto) setStatus('Реквізити не розпізнано.',true); return; }
+  saveExec(); $('#execSum').textContent=trim(state.exec.name)||'не заповнено'; saveDraft();
+  let msg='Заповнено: '+got.join(', ');
+  const bad=r._ibanRaw&&!ibanOk(r._ibanRaw);
+  if(bad) msg+='. Перевір IBAN - контрольна сума не сходиться';
+  $('#reqSt').textContent=msg; setStatus(msg,!!bad);
+  return r;
+}
+$('#btnReq').addEventListener('click',()=>applyReq(false));
+$('#reqIn').addEventListener('input',()=>{ if(/UA\s*\d(?:\s*\d){26}/i.test($('#reqIn').value)) applyReq(true); });
 
 /* ---------- старт ---------- */
 loadExec(); state=newState();
