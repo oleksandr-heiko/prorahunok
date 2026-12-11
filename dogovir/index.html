@@ -762,7 +762,9 @@ async function runTest(){
       const V={'1':'Отримувач ФОП Тестовий Тарас Тарасович IBAN UA573220010000026007233566001 ІПН/ЄДРПОУ 1234567890 Акціонерне товариство ТЕСТ БАНК МФО 322001 ЄДРПОУ Банку 12345678',
         '2':'Отримувач\n  ФОП   Тестовий Тарас   Тарасович\nIBAN UA57 3220 0100 0002 6007 2335 66001\nІПН/ЄДРПОУ 1234567890\nАкціонерне товариство ТЕСТ БАНК\nМФО 322001\nЄДРПОУ Банку 12345678',
         '3':'Отримувач: ФОП Тестовий Тарас Тарасович, IBAN: UA573220010000026007233566001, РНОКПП 1234567890, АТ ТЕСТ БАНК МФО 322001 ЄДРПОУ Банку 12345678',
-        '4':'Отримувач: ФОП Тестовий Тарас Тарасович IBAN UA573220010000026007233566002 ІПН 1234567890'};
+        '4':'Отримувач: ФОП Тестовий Тарас Тарасович IBAN UA573220010000026007233566002 ІПН 1234567890',
+        '5':'Отримувач ФОП Тестовий Тарас Тарасович IBAN UA573220010000026007233566001 ІПН/ЄДРПОУ 1234567890 Акціонерне товариство ТЕСТ БАНК МФО 322001 ЄДРПОУ Банку 12345678 Адреса м. Олександрія, вул. Тестова, буд. 5 Телефон +38 095 000 00 00',
+        '6':'Отримувач\n  ФОП   Тестовий Тарас   Тарасович\nIBAN UA57 3220 0100 0002 6007 2335 66001\nІПН/ЄДРПОУ 1234567890\nАкціонерне товариство ТЕСТ БАНК\nМФО 322001\nЄДРПОУ Банку 12345678\nАдреса: м. Олександрія, вул. Тестова, буд. 5,\nТел. 0950000000'};
       const v=new URLSearchParams(location.search).get('v')||'1';
       $('#reqIn').value=V[v]; $('#btnReq').click();
       out('reqout',JSON.stringify({exec:state.exec,fields:[...document.querySelectorAll('[data-e]')].map(e=>e.dataset.e+'='+e.value),status:$('#reqSt').textContent,statusBar:$('#status').textContent}));
@@ -783,7 +785,7 @@ async function runTest(){
 function ibanOk(s){ const r=(s.slice(4)+s.slice(0,4)).replace(/[A-Z]/g,c=>c.charCodeAt(0)-55); let m=0; for(const ch of r) m=(m*10+(+ch))%97; return m===1; }
 function parseReq(txt){
   const s=String(txt||'').replace(/[ \s]+/g,' ').trim(), r={};
-  const STOP='(?=\\s*(?:IBAN|ІПН|РНОКПП|ЄДРПОУ|UA\\s*\\d)|$)';
+  const STOP='(?=\\s*(?:IBAN|ІПН|РНОКПП|ЄДРПОУ|UA\\s*\\d|Адреса|Місцезнаходження|Телефон|Тел[.:\\s]|Акціонерне\\s+товариство|МФО)|$)';
   let m=s.match(new RegExp('ФОП\\s+(.+?)'+STOP,'i'));
   let nm='', fop=!!m;
   if(m) nm=m[1]; else { m=s.match(new RegExp('Отримувач\\s*:?\\s*(.+?)'+STOP,'i')); if(m) nm=m[1]; }
@@ -800,13 +802,19 @@ function parseReq(txt){
   if(m){ const raw='UA'+m[0].replace(/\D/g,''); r.iban=raw.replace(/(.{4})/g,'$1 ').trim(); r._ibanRaw=raw; }
   m=s.match(/(?:ІПН|РНОКПП)(?:\s*\/\s*ЄДРПОУ)?\s*:?\s*(\d{10})(?!\d)/i)||s.match(/(?:^|\s)ЄДРПОУ\s*:?\s*(\d{10})(?!\d)/i);
   if(m) r.tax=m[1];
+  const STOPA='(?=[\\s,;]+(?:Адреса|Місцезнаходження|Телефон|Тел[.:\\s]|IBAN|ІПН|РНОКПП|Акціонерне\\s+товариство|МФО|ЄДРПОУ)|$)';
+  m=s.match(new RegExp('(?:^|\\s)(?:Адреса(?:\\s+ФОП)?|Місцезнаходження)\\s*:?\\s*(.+?)'+STOPA,'i'));
+  if(m){ const a=m[1].replace(/^[\s:,;.-]+|[\s,;]+$/g,''); if(a) r.address=a; }
+  m=s.match(/(?:^|\s)(?:Телефон|Тел)\.?\s*:?\s*(\+?[\d][\d\s()\-]{8,})/i);
+  if(m){ let d=m[1].replace(/\D/g,''); if(d.startsWith('380')) d=d.slice(0,12); else if(d[0]==='0') d='38'+d.slice(0,10); else d='';
+    if(d.length===12) r.phone='+38 '+d.slice(2,5)+' '+d.slice(5,8)+' '+d.slice(8,10)+' '+d.slice(10); }
   return r;
 }
 function applyReq(auto){
   const txt=$('#reqIn').value; if(!txt.trim()) return;
   const r=parseReq(txt), got=[];
-  const L={name:'ПІБ',short:'підпис',iban:'IBAN',tax:'ІПН'};
-  for(const k of ['name','short','iban','tax']) if(r[k]){ state.exec[k]=r[k]; got.push(L[k]); const el=document.querySelector('[data-e='+k+']'); if(el) el.value=r[k]; }
+  const L={name:'ПІБ',short:'підпис',iban:'IBAN',tax:'ІПН',address:'адреса',phone:'телефон'};
+  for(const k of ['name','short','iban','tax','address','phone']) if(r[k]){ state.exec[k]=r[k]; got.push(L[k]); const el=document.querySelector('[data-e='+k+']'); if(el) el.value=r[k]; }
   if(!got.length){ $('#reqSt').textContent=auto?'':'Не розпізнано'; if(!auto) setStatus('Реквізити не розпізнано.',true); return; }
   saveExec(); $('#execSum').textContent=trim(state.exec.name)||'не заповнено'; saveDraft();
   let msg='Заповнено: '+got.join(', ');
