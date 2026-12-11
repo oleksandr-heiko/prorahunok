@@ -187,7 +187,7 @@ input:focus,textarea:focus{outline:2px solid #161514;outline-offset:0}
  <h2>Гроші і строк</h2>
  <div class="grid2">
   <label class="f"><span>Вартість, грн</span><input type="text" id="total" inputmode="numeric" autocomplete="off" placeholder="0"></label>
-  <label class="f"><span>Гранична дата готовності</span><input type="date" data-k="due"></label>
+  <label class="f"><span>Гранична дата готовності</span><input type="date" data-k="due"><button class="btn small" id="btnCal1" type="button" style="margin-top:8px;align-self:flex-start">Додати в календар</button></label>
  </div>
 
  <h3 style="margin-top:4px">Аванс</h3>
@@ -248,6 +248,7 @@ input:focus,textarea:focus{outline:2px solid #161514;outline-offset:0}
  <div class="btns">
   <button class="btn main" id="btnPdf" type="button">PDF</button>
   <button class="btn" id="btnOpen" type="button">Відкрити PDF для правок</button>
+  <button class="btn" id="btnCal2" type="button">Додати в календар</button>
   <button class="btn" id="btnNew" type="button">Новий договір</button>
  </div>
  <input type="file" id="file" accept="application/pdf,.pdf" hidden>
@@ -600,7 +601,7 @@ function fileName(st){
   const no=safeName(st.number);
   return 'Договір'+(no?' № '+no:'')+(n?' - '+n:'')+'.pdf';
 }
-function busy(on){ ['btnPdf','btnOpen','btnNew'].forEach(id=>$('#'+id).disabled=on); }
+function busy(on){ ['btnPdf','btnOpen','btnNew','btnCal1','btnCal2'].forEach(id=>$('#'+id).disabled=on); }
 async function makePdf(st){
   const root=$('#print'); root.innerHTML=page1(st)+page2(st);
   if(document.fonts){
@@ -667,6 +668,68 @@ $('#btnNew').addEventListener('click',()=>{ $('#confirm').classList.add('on'); }
 $('#confNo').addEventListener('click',()=>{ $('#confirm').classList.remove('on'); });
 $('#confYes').addEventListener('click',()=>{ $('#confirm').classList.remove('on'); execStored=Object.assign({},state.exec); state=newState(); renderAll(); saveDraft(); window.scrollTo(0,0); setStatus('Нова чернетка.'); });
 
+/* ---------- календар (.ics) ---------- */
+const MONTHS_GEN=['січня','лютого','березня','квітня','травня','червня','липня','серпня','вересня','жовтня','листопада','грудня'];
+const longDate=iso=>{ const m=/^(\d{4})-(\d\d)-(\d\d)$/.exec(iso||''); return m?(+m[3])+' '+MONTHS_GEN[+m[2]-1]+' '+m[1]:''; };
+const icsEsc=s=>String(s??'').replace(/\\/g,'\\\\').replace(/;/g,'\;').replace(/,/g,'\\,').replace(/\r\n|\r|\n/g,'\\n');
+function icsFold(line){
+  const enc=new TextEncoder(); if(enc.encode(line).length<=75) return line;
+  const out=[]; let cur='', len=0, lim=75;
+  for(const ch of line){ // ітерація по кодових точках - багатобайтні символи не рвемо
+    const n=enc.encode(ch).length;
+    if(len+n>lim){ out.push(cur); cur=' '; len=1; lim=75; }
+    cur+=ch; len+=n;
+  }
+  out.push(cur); return out.join('\r\n');
+}
+function buildIcs(st){
+  if(!/^\d{4}-\d\d-\d\d$/.test(st.due||'')) return null;
+  const m=money(st), name=trim(st.name), product=trim(st.product), number=trim(st.number);
+  const ymd=iso=>iso.replace(/-/g,'');
+  const summary='Здати: '+(product||'замовлення')+(name?' - '+name:'');
+  const d=[];
+  d.push('Договір'+(number?' № '+number:'')+' від '+longDate(st.date));
+  if(product) d.push('Виріб: '+product);
+  if(m.total!=null) d.push('Сума угоди: '+fmtMoney(m.total)+' грн');
+  if(m.adv!=null) d.push('Аванс: '+fmtMoney(m.adv)+' грн');
+  if(st.interimOn&&m.inter>0){ const w=trim(st.interimWhen); d.push('Проміжний: '+fmtMoney(m.inter)+' грн'+(w?' ('+w+')':'')); }
+  if(m.rem!=null) d.push('Залишок до сплати: '+fmtMoney(m.rem)+' грн');
+  const phone=trim(st.phone);
+  if(name||phone) d.push('Замовник: '+[name,phone].filter(Boolean).join(', '));
+  const addr=trim(st.address);
+  if(addr) d.push('Адреса: '+addr);
+  const now=new Date();
+  const stamp=now.getUTCFullYear()+pad(now.getUTCMonth()+1)+pad(now.getUTCDate())+'T'+pad(now.getUTCHours())+pad(now.getUTCMinutes())+pad(now.getUTCSeconds())+'Z';
+  const next=addDays(st.due,1);
+  const uid='tsviakh-contract-'+number.replace(/\s+/g,'')+'@tsviakh.com.ua';
+  const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//CVIAKH//Contract Builder//UK','CALSCALE:GREGORIAN','METHOD:PUBLISH','BEGIN:VEVENT',
+    'UID:'+uid,'DTSTAMP:'+stamp,'DTSTART;VALUE=DATE:'+ymd(st.due),'DTEND;VALUE=DATE:'+ymd(next),'SUMMARY:'+icsEsc(summary),'DESCRIPTION:'+icsEsc(d.join('\n'))];
+  if(addr) lines.push('LOCATION:'+icsEsc(addr));
+  lines.push('TRANSP:TRANSPARENT','END:VEVENT','END:VCALENDAR');
+  return lines.map(icsFold).join('\r\n')+'\r\n';
+}
+function icsFileName(st){
+  const base=safeName(trim(st.product)||trim(st.number)||'замовлення');
+  return 'Здати - '+(base.length>60?base.slice(0,60).trim():base)+'.ics';
+}
+const isIOS=()=>/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+function doCalendar(){
+  const ics=buildIcs(state);
+  if(!ics){ setStatus('Спершу вкажи граничну дату',true); return; }
+  if(isIOS()){
+    window.location.href='data:text/calendar;charset=utf-8,'+encodeURIComponent(ics);
+    setStatus('Відкриваю календар: '+fmtDate(state.due));
+    return;
+  }
+  const name=icsFileName(state);
+  const url=URL.createObjectURL(new Blob([ics],{type:'text/calendar;charset=utf-8'}));
+  const a=document.createElement('a'); a.href=url; a.download=name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),60000);
+  setStatus('Файл календаря: '+name+' (гранична дата '+fmtDate(state.due)+')');
+}
+$('#btnCal1').addEventListener('click',doCalendar);
+$('#btnCal2').addEventListener('click',doCalendar);
+
 /* ---------- тест ---------- */
 function testState(){
   const s=newState();
@@ -689,6 +752,10 @@ async function runTest(){
       const pdf=await makePdf(JSON.parse(JSON.stringify(state)));
       out('pdfout',pdf.output('datauristring').split(',').pop().replace(/^filename=[^;]*;base64,/,''));
       document.title='pdf-ready';
+    } else if(TEST==='ics'){
+      state=testState(); renderAll();
+      out('icsout',JSON.stringify(buildIcs(state)));
+      document.title='ics-ready';
     } else if(TEST==='read'){
       const url=new URLSearchParams(location.search).get('pdf');
       const buf=await (await fetch(url)).arrayBuffer();
